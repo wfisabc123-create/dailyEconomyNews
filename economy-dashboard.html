@@ -120,13 +120,16 @@
         <section class="panel">
           <div class="heading">
             <h2>내 워치리스트</h2>
-            <span class="source">티커 직접 추가 · 자동 저장</span>
+            <span class="source">종목 검색 후 선택 추가 · 자동 저장</span>
           </div>
-          <form class="watch-form" id="watch-form">
-            <input class="watch-input" id="watch-symbol-input" type="text" placeholder="티커 (NVDA, 005930)" required aria-label="종목 티커">
-            <input class="watch-input" id="watch-name-input" type="text" placeholder="별칭 (선택)" aria-label="종목 별칭" style="max-width:110px">
-            <button class="ctrl-btn primary" type="submit" style="padding:6px 11px">추가</button>
-          </form>
+          <div class="watch-search-wrap" id="watch-search-wrap">
+            <form class="watch-form" id="watch-form" autocomplete="off">
+              <input class="watch-input" id="watch-symbol-input" type="search" placeholder="종목명 또는 티커 검색 (예: 카카오, 에코프로, NVDA)" aria-label="종목명 또는 티커 검색" aria-autocomplete="list" aria-controls="watch-results">
+              <button class="ctrl-btn primary" type="submit" style="padding:6px 12px">검색</button>
+            </form>
+            <div class="watch-results" id="watch-results" role="listbox" hidden></div>
+          </div>
+          <div class="watch-feedback" id="watch-feedback" aria-live="polite"></div>
           <div class="watch-presets" id="watch-presets" aria-label="빠른 종목 추가"></div>
           <ul class="watchlist" id="watchlist"></ul>
         </section>

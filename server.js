@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cacheHeader } from './lib/cache.js';
-import { markets, news, events } from './lib/market-data.js';
+import { markets, news, events, searchSymbols } from './lib/market-data.js';
 import { generateBriefing } from './lib/ai-briefing.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -75,6 +75,18 @@ http.createServer(async (req, res) => {
         JSON.stringify(data),
         'application/json; charset=utf-8',
         cacheHeader(force ? { noStore: true } : { maxAge: 30, swr: 60 })
+      );
+    }
+
+    if (pathname === '/api/symbol-search') {
+      const q = url.searchParams.get('q') || '';
+      const data = await searchSymbols(q);
+      return send(
+        res,
+        200,
+        JSON.stringify(data),
+        'application/json; charset=utf-8',
+        cacheHeader({ maxAge: 300, swr: 600 })
       );
     }
 

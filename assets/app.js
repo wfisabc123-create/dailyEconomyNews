@@ -54,6 +54,13 @@ const state = {
   events: [],
   quotes: {},
   extras: null,
+  marketsLoaded: false,
+  loadingSymbols: new Set(),
+  watchSearchResults: [],
+  watchSearchIndex: -1,
+  watchSearchTimer: null,
+  watchSearchController: null,
+  watchFeedbackTimer: null,
   watchlist: loadJSON(STORAGE_KEYS.watchlist, DEFAULT_WATCHLIST),
   bookmarks: loadJSON(STORAGE_KEYS.bookmarks, []),
   refreshTimer: null,
@@ -357,7 +364,7 @@ function renderExtras(extras, quotes) {
   }
 }
 
-/* Custom Watchlist */
+/* Custom Watchlist & Symbol Search */
 function normalizeTickerInput(raw) {
   const cleaned = String(raw || '').trim().toUpperCase();
   if (!cleaned) return '';
@@ -365,34 +372,150 @@ function normalizeTickerInput(raw) {
   return cleaned;
 }
 
-function renderWatchlist() {
-  const listEl = document.querySelector('#watchlist');
-  if (!state.watchlist.length) {
-    listEl.innerHTML = '<li class="empty" style="display:block;border:none">관심 종목을 추가해 보세요. (예: NVDA, 005930.KS)</li>';
+function setWatchFeedback(message = '', tone = '') {
+  const el = document.querySelector('#watch-feedback');
+  if (!el) return;
+  clearTimeout(state.watchFeedbackTimer);
+  el.textContent = message;
+  el.className = `watch-feedback ${tone}`.trim();
+  if (message) {
+    state.watchFeedbackTimer = setTimeout(() => {
+      el.textContent = '';
+      el.className = 'watch-feedback';
+    }, 3600);
+  }
+}
+
+function hideWatchSearchResults() {
+  const box = document.querySelector('#watch-results');
+  if (!box) return;
+  box.hidden = true;
+  state.watchSearchIndex = -1;
+}
+
+function renderWatchSearchResults(items, rawQuery = '', isLoading = false) {
+  const box = document.querySelector('#watch-results');
+  if (!box) return;
+
+  if (isLoading) {
+    box.innerHTML = '<div class="watch-result-empty">종목 검색 중…</div>';
+    box.hidden = false;
     return;
   }
 
-  listEl.innerHTML = state.watchlist
-    .map((item) => {
-      const quote = state.quotes[item.symbol];
-      const display = quote ? computeQuoteDisplay(item.symbol, quote) : { price: '—', changeLabel: '조회 중', cls: 'flat' };
-      const labelName = item.name || quote?.shortName || item.symbol;
+  const existing = new Set(state.watchlist.map((w) => w.symbol));
+  const list = Array.isArray(items) ? [...items] : [];
+
+  // Offer direct ticker fallback if input looks like a valid ticker not already in results
+  const directCandidate = normalizeTickerInput(rawQuery);
+  if (
+    directCandidate &&
+    /^[A-Za-z0-9.^=\-_]{1,20}$/.test(directCandidate) &&
+    !list.some((it) => it.symbol === directCandidate)
+  ) {
+    list.push({
+      symbol: directCandidate,
+      name: `${directCandidate} 티커 직접 추가`,
+      exchange: '직접 입력',
+      isDirect: true
+    });
+  }
+
+  state.watchSearchResults = list;
+  state.watchSearchIndex = -1;
+
+  if (!list.length) {
+    box.innerHTML = `<div class="watch-result-empty">"${escapeHTML(rawQuery)}"에 해당하는 종목이 없습니다.</div>`;
+    box.hidden = false;
+    return;
+  }
+
+  box.innerHTML = list
+    .map((item, idx) => {
+      const already = existing.has(item.symbol);
+      const displayName = item.isDirect ? item.symbol : item.name;
       return `
-        <li>
-          <div style="min-width:0">
-            <div class="watch-name" title="${escapeHTML(labelName)}">${escapeHTML(labelName)}</div>
-            <div class="watch-symbol">${escapeHTML(item.symbol)}</div>
+        <button
+          type="button"
+          class="watch-result-item"
+          role="option"
+          data-pick-idx="${idx}"
+          ${already ? 'disabled' : ''}
+        >
+          <div class="watch-result-main">
+            <div class="watch-result-name">${escapeHTML(item.name)}</div>
+            <div class="watch-result-meta">
+              <span>${escapeHTML(item.symbol)}</span>
+              ${item.exchange ? `<span class="watch-result-exch">${escapeHTML(item.exchange)}</span>` : ''}
+            </div>
           </div>
-          <div class="watch-spark">${buildSparklineSVG(quote?.sparkline, display.cls, 54, 22)}</div>
-          <div>
-            <div class="watch-price">${escapeHTML(display.price)}</div>
-            <div class="watch-move ${display.cls}">${escapeHTML(display.changeLabel)}</div>
-          </div>
-          <button class="watch-del" type="button" data-remove-symbol="${escapeHTML(item.symbol)}" title="워치리스트에서 제거" aria-label="${escapeHTML(labelName)} 제거">×</button>
-        </li>
+          <span class="watch-result-action ${already ? 'added' : ''}" data-label="${escapeHTML(displayName)}">${already ? '추가됨 ✓' : '+ 추가'}</span>
+        </button>
       `;
     })
     .join('');
+
+  box.hidden = false;
+}
+
+async function runSymbolSearch(rawQuery) {
+  const q = String(rawQuery || '').trim();
+  if (!q) {
+    state.watchSearchResults = [];
+    hideWatchSearchResults();
+    return [];
+  }
+
+  if (state.watchSearchController) state.watchSearchController.abort();
+  state.watchSearchController = new AbortController();
+  renderWatchSearchResults([], q, true);
+
+  try {
+    const r = await fetch(`/api/symbol-search?q=${encodeURIComponent(q)}`, {
+      signal: state.watchSearchController.signal
+    });
+    if (!r.ok) throw new Error(r.status);
+    const items = await r.json();
+    renderWatchSearchResults(items, q, false);
+    return state.watchSearchResults;
+  } catch (error) {
+    if (error.name === 'AbortError') return [];
+    console.warn('symbol search unavailable', error);
+    renderWatchSearchResults([], q, false);
+    return state.watchSearchResults;
+  }
+}
+
+function renderWatchlist() {
+  const listEl = document.querySelector('#watchlist');
+  if (!state.watchlist.length) {
+    listEl.innerHTML = '<li class="empty" style="display:block;border:none">관심 종목을 검색해 추가해 보세요. (예: 카카오, 에코프로, NVDA)</li>';
+  } else {
+    listEl.innerHTML = state.watchlist
+      .map((item) => {
+        const quote = state.quotes[item.symbol];
+        const isPending = !state.marketsLoaded || state.loadingSymbols.has(item.symbol);
+        const display = quote
+          ? computeQuoteDisplay(item.symbol, quote)
+          : { price: '—', changeLabel: isPending ? '시세 조회 중' : '시세 없음', cls: 'flat' };
+        const labelName = item.name || quote?.shortName || item.symbol;
+        return `
+          <li>
+            <div style="min-width:0">
+              <div class="watch-name" title="${escapeHTML(labelName)}">${escapeHTML(labelName)}</div>
+              <div class="watch-symbol">${escapeHTML(item.symbol)}</div>
+            </div>
+            <div class="watch-spark">${buildSparklineSVG(quote?.sparkline, display.cls, 54, 22)}</div>
+            <div>
+              <div class="watch-price">${escapeHTML(display.price)}</div>
+              <div class="watch-move ${display.cls}">${escapeHTML(display.changeLabel)}</div>
+            </div>
+            <button class="watch-del" type="button" data-remove-symbol="${escapeHTML(item.symbol)}" title="워치리스트에서 제거" aria-label="${escapeHTML(labelName)} 제거">×</button>
+          </li>
+        `;
+      })
+      .join('');
+  }
 
   const presetsEl = document.querySelector('#watch-presets');
   if (presetsEl) {
@@ -406,19 +529,45 @@ function renderWatchlist() {
 
 async function addWatchlistSymbol(rawSymbol, optionalName = '') {
   const symbol = normalizeTickerInput(rawSymbol);
-  if (!symbol || !/^[A-Za-z0-9.^=\-_]{1,20}$/.test(symbol)) return;
-  if (state.watchlist.some((w) => w.symbol === symbol)) return;
+  if (!symbol || !/^[A-Za-z0-9.^=\-_]{1,20}$/.test(symbol)) {
+    setWatchFeedback('종목명을 검색해 목록에서 선택하거나 유효한 티커를 입력해 주세요.', 'warn');
+    return false;
+  }
+  if (state.watchlist.some((w) => w.symbol === symbol)) {
+    setWatchFeedback(`${optionalName || symbol} (${symbol})은(는) 이미 워치리스트에 있습니다.`, 'warn');
+    return false;
+  }
 
-  state.watchlist.push({ symbol, name: optionalName.trim() });
+  const cleanName = optionalName && !optionalName.endsWith('직접 추가') ? optionalName.trim() : '';
+  state.watchlist.push({ symbol, name: cleanName });
+  state.loadingSymbols.add(symbol);
   saveJSON(STORAGE_KEYS.watchlist, state.watchlist);
   renderWatchlist();
+  hideWatchSearchResults();
+
+  const symInput = document.querySelector('#watch-symbol-input');
+  if (symInput) symInput.value = '';
+  setWatchFeedback(`${cleanName || symbol} (${symbol}) 추가됨 · 시세 불러오는 중…`, 'ok');
+
   await getMarkets(false);
+  state.loadingSymbols.delete(symbol);
+  renderWatchlist();
+
+  if (state.quotes[symbol]) {
+    const finalName = cleanName || state.quotes[symbol].shortName || symbol;
+    setWatchFeedback(`${finalName} (${symbol}) 워치리스트에 추가되었습니다.`, 'ok');
+  } else {
+    setWatchFeedback(`${symbol} 추가됨 (실시간 시세를 찾지 못했습니다. 티커를 확인해 주세요.)`, 'warn');
+  }
+  return true;
 }
 
 function removeWatchlistSymbol(symbol) {
   state.watchlist = state.watchlist.filter((w) => w.symbol !== symbol);
+  state.loadingSymbols.delete(symbol);
   saveJSON(STORAGE_KEYS.watchlist, state.watchlist);
   renderWatchlist();
+  setWatchFeedback(`${symbol} 제거됨`, '');
 }
 
 /* AI Briefing */
@@ -635,6 +784,7 @@ async function getMarkets(force = false) {
     const payload = await r.json();
     state.quotes = payload.quotes || payload;
     state.extras = payload.extras || null;
+    state.marketsLoaded = true;
     updateMacroCards(state.quotes);
     renderExtras(state.extras, state.quotes);
     renderWatchlist();
@@ -820,15 +970,78 @@ function bindEvents() {
     btn.textContent = saved ? '★' : '☆';
   });
 
-  // Watchlist add form & presets & delete
-  document.querySelector('#watch-form')?.addEventListener('submit', (e) => {
+  // Watchlist live symbol search, keyboard nav, selection & delete
+  const watchInput = document.querySelector('#watch-symbol-input');
+  const watchResults = document.querySelector('#watch-results');
+  const watchWrap = document.querySelector('#watch-search-wrap');
+
+  watchInput?.addEventListener('input', () => {
+    clearTimeout(state.watchSearchTimer);
+    const val = watchInput.value.trim();
+    if (!val) {
+      hideWatchSearchResults();
+      return;
+    }
+    state.watchSearchTimer = setTimeout(() => runSymbolSearch(val), 240);
+  });
+
+  watchInput?.addEventListener('focus', () => {
+    if (watchInput.value.trim() && state.watchSearchResults.length && watchResults) {
+      watchResults.hidden = false;
+    }
+  });
+
+  watchInput?.addEventListener('keydown', (e) => {
+    if (!watchResults || watchResults.hidden || !state.watchSearchResults.length) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      state.watchSearchIndex = (state.watchSearchIndex + 1) % state.watchSearchResults.length;
+      watchResults.querySelectorAll('.watch-result-item').forEach((el, idx) => {
+        el.classList.toggle('active', idx === state.watchSearchIndex);
+      });
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const len = state.watchSearchResults.length;
+      state.watchSearchIndex = state.watchSearchIndex <= 0 ? len - 1 : state.watchSearchIndex - 1;
+      watchResults.querySelectorAll('.watch-result-item').forEach((el, idx) => {
+        el.classList.toggle('active', idx === state.watchSearchIndex);
+      });
+    } else if (e.key === 'Escape') {
+      hideWatchSearchResults();
+    }
+  });
+
+  document.querySelector('#watch-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const symInput = document.querySelector('#watch-symbol-input');
-    const nameInput = document.querySelector('#watch-name-input');
-    if (!symInput) return;
-    addWatchlistSymbol(symInput.value, nameInput?.value || '');
-    symInput.value = '';
-    if (nameInput) nameInput.value = '';
+    clearTimeout(state.watchSearchTimer);
+    const query = watchInput?.value.trim() || '';
+    if (!query) {
+      setWatchFeedback('검색할 종목명이나 티커를 입력해 주세요.', 'warn');
+      return;
+    }
+
+    // Add only if the user explicitly highlighted an item with Arrow keys; otherwise show the search list to pick from
+    if (watchResults && !watchResults.hidden && state.watchSearchIndex >= 0 && state.watchSearchResults[state.watchSearchIndex]) {
+      const picked = state.watchSearchResults[state.watchSearchIndex];
+      await addWatchlistSymbol(picked.symbol, picked.isDirect ? '' : picked.name);
+      return;
+    }
+
+    await runSymbolSearch(query);
+  });
+
+  watchResults?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-pick-idx]');
+    if (!btn || btn.disabled) return;
+    const item = state.watchSearchResults[Number(btn.dataset.pickIdx)];
+    if (!item) return;
+    addWatchlistSymbol(item.symbol, item.isDirect ? '' : item.name);
+  });
+
+  document.addEventListener('click', (e) => {
+    if (watchWrap && !watchWrap.contains(e.target)) {
+      hideWatchSearchResults();
+    }
   });
 
   document.querySelector('#watch-presets')?.addEventListener('click', (e) => {

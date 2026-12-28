@@ -710,10 +710,14 @@ h1 {
 }
 
 /* Custom Watchlist */
+.watch-search-wrap {
+  position: relative;
+  margin-bottom: 6px;
+}
+
 .watch-form {
   display: flex;
   gap: 6px;
-  margin-bottom: 8px;
 }
 
 .watch-input {
@@ -722,14 +726,123 @@ h1 {
   border: 1px solid var(--line);
   background: var(--surface-soft);
   border-radius: 8px;
-  padding: 6px 10px;
-  font-size: 12.5px;
+  padding: 7px 11px;
+  font-size: 13px;
   outline: none;
 }
 
 .watch-input:focus {
   border-color: var(--blue);
   background: var(--surface);
+}
+
+.watch-results {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 5px);
+  z-index: 40;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16);
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.watch-result-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  transition: background-color 0.12s;
+}
+
+.watch-result-item:hover,
+.watch-result-item.active {
+  background: var(--surface-hover);
+}
+
+.watch-result-item:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.watch-result-main {
+  min-width: 0;
+}
+
+.watch-result-name {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.watch-result-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.watch-result-exch {
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+}
+
+.watch-result-action {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--blue);
+  background: var(--blue-soft);
+  padding: 3px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.watch-result-action.added {
+  color: var(--muted);
+  background: var(--surface-soft);
+}
+
+.watch-result-empty {
+  padding: 12px 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.watch-feedback {
+  min-height: 18px;
+  font-size: 12px;
+  margin-bottom: 6px;
+  color: var(--muted);
+}
+
+.watch-feedback.ok {
+  color: var(--up);
+  font-weight: 600;
+}
+
+.watch-feedback.warn {
+  color: var(--amber);
+  font-weight: 600;
 }
 
 .watch-presets {
