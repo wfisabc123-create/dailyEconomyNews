@@ -1,9 +1,12 @@
-# Deploy only the static dashboard, Vercel Functions, and their shared module.
+# Deploy only the static dashboard, assets, Vercel Functions, and their shared modules.
 /*
 !api
 !api/**
+!assets
+!assets/**
 !lib
 !lib/**
 !economy-dashboard.html
+!manifest.json
 !package.json
 !vercel.json

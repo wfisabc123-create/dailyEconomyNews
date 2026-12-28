@@ -1,0 +1,18 @@
+{
+  "name": "경제 브리핑 | 실시간 시장·AI 대시보드",
+  "short_name": "경제 브리핑",
+  "description": "국내외 주요 거시지표, AI 시황 브리핑, 카테고리별 경제 뉴스, 커스텀 워치리스트와 경제 캘린더",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#2563eb",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "/assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
