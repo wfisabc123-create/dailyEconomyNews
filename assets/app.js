@@ -491,8 +491,9 @@ function renderWatchlist() {
   if (!state.watchlist.length) {
     listEl.innerHTML = '<li class="empty" style="display:block;border:none">관심 종목을 검색해 추가해 보세요. (예: 카카오, 에코프로, NVDA)</li>';
   } else {
+    const total = state.watchlist.length;
     listEl.innerHTML = state.watchlist
-      .map((item) => {
+      .map((item, idx) => {
         const quote = state.quotes[item.symbol];
         const isPending = !state.marketsLoaded || state.loadingSymbols.has(item.symbol);
         const display = quote
@@ -500,17 +501,24 @@ function renderWatchlist() {
           : { price: '—', changeLabel: isPending ? '시세 조회 중' : '시세 없음', cls: 'flat' };
         const labelName = item.name || quote?.shortName || item.symbol;
         return `
-          <li>
+          <li draggable="true" data-watch-idx="${idx}" data-watch-symbol="${escapeHTML(item.symbol)}">
+            <span class="watch-handle" title="드래그하여 순서 변경" aria-hidden="true">⋮⋮</span>
             <div style="min-width:0">
               <div class="watch-name" title="${escapeHTML(labelName)}">${escapeHTML(labelName)}</div>
               <div class="watch-symbol">${escapeHTML(item.symbol)}</div>
             </div>
-            <div class="watch-spark">${buildSparklineSVG(quote?.sparkline, display.cls, 54, 22)}</div>
+            <div class="watch-spark">${buildSparklineSVG(quote?.sparkline, display.cls, 48, 22)}</div>
             <div>
               <div class="watch-price">${escapeHTML(display.price)}</div>
               <div class="watch-move ${display.cls}">${escapeHTML(display.changeLabel)}</div>
             </div>
-            <button class="watch-del" type="button" data-remove-symbol="${escapeHTML(item.symbol)}" title="워치리스트에서 제거" aria-label="${escapeHTML(labelName)} 제거">×</button>
+            <div class="watch-actions">
+              <div class="watch-order-btns">
+                <button class="watch-move-btn" type="button" data-move-idx="${idx}" data-move-dir="-1" title="위로 이동" aria-label="${escapeHTML(labelName)} 위로 이동" ${idx === 0 ? 'disabled' : ''}>▲</button>
+                <button class="watch-move-btn" type="button" data-move-idx="${idx}" data-move-dir="1" title="아래로 이동" aria-label="${escapeHTML(labelName)} 아래로 이동" ${idx === total - 1 ? 'disabled' : ''}>▼</button>
+              </div>
+              <button class="watch-del" type="button" data-remove-symbol="${escapeHTML(item.symbol)}" title="워치리스트에서 제거" aria-label="${escapeHTML(labelName)} 제거">×</button>
+            </div>
           </li>
         `;
       })
@@ -525,6 +533,15 @@ function renderWatchlist() {
       .map((p) => `<button type="button" class="preset-chip" data-add-symbol="${escapeHTML(p.symbol)}" data-add-name="${escapeHTML(p.name)}">+ ${escapeHTML(p.name)}</button>`)
       .join('');
   }
+}
+
+function reorderWatchlist(fromIdx, toIdx) {
+  const len = state.watchlist.length;
+  if (fromIdx < 0 || fromIdx >= len || toIdx < 0 || toIdx >= len || fromIdx === toIdx) return;
+  const [moved] = state.watchlist.splice(fromIdx, 1);
+  state.watchlist.splice(toIdx, 0, moved);
+  saveJSON(STORAGE_KEYS.watchlist, state.watchlist);
+  renderWatchlist();
 }
 
 async function addWatchlistSymbol(rawSymbol, optionalName = '') {
@@ -1050,10 +1067,83 @@ function bindEvents() {
     addWatchlistSymbol(chip.dataset.addSymbol, chip.dataset.addName || '');
   });
 
-  document.querySelector('#watchlist')?.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-remove-symbol]');
-    if (!btn) return;
-    removeWatchlistSymbol(btn.dataset.removeSymbol);
+  const watchlistEl = document.querySelector('#watchlist');
+  let dragFromIdx = -1;
+  let dragDropPosition = 'after';
+
+  function clearDragHighlights() {
+    watchlistEl?.querySelectorAll('li').forEach((el) => {
+      el.classList.remove('dragging', 'drag-over-top', 'drag-over-bottom');
+    });
+  }
+
+  watchlistEl?.addEventListener('click', (e) => {
+    const moveBtn = e.target.closest('[data-move-idx]');
+    if (moveBtn && !moveBtn.disabled) {
+      const idx = Number(moveBtn.dataset.moveIdx);
+      const dir = Number(moveBtn.dataset.moveDir);
+      reorderWatchlist(idx, idx + dir);
+      return;
+    }
+
+    const delBtn = e.target.closest('[data-remove-symbol]');
+    if (!delBtn) return;
+    removeWatchlistSymbol(delBtn.dataset.removeSymbol);
+  });
+
+  watchlistEl?.addEventListener('dragstart', (e) => {
+    if (e.target.closest('button')) {
+      e.preventDefault();
+      return;
+    }
+    const li = e.target.closest('li[data-watch-idx]');
+    if (!li) return;
+    dragFromIdx = Number(li.dataset.watchIdx);
+    li.classList.add('dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(dragFromIdx));
+    }
+  });
+
+  watchlistEl?.addEventListener('dragover', (e) => {
+    if (dragFromIdx < 0) return;
+    const li = e.target.closest('li[data-watch-idx]');
+    if (!li) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+
+    const targetIdx = Number(li.dataset.watchIdx);
+    watchlistEl.querySelectorAll('li').forEach((el) => {
+      el.classList.remove('drag-over-top', 'drag-over-bottom');
+    });
+    if (targetIdx === dragFromIdx) return;
+
+    const rect = li.getBoundingClientRect();
+    const isTopHalf = e.clientY < rect.top + rect.height / 2;
+    dragDropPosition = isTopHalf ? 'before' : 'after';
+    li.classList.add(isTopHalf ? 'drag-over-top' : 'drag-over-bottom');
+  });
+
+  watchlistEl?.addEventListener('drop', (e) => {
+    if (dragFromIdx < 0) return;
+    const li = e.target.closest('li[data-watch-idx]');
+    if (!li) return;
+    e.preventDefault();
+
+    const targetIdx = Number(li.dataset.watchIdx);
+    let destIdx = dragDropPosition === 'before' ? targetIdx : targetIdx + 1;
+    if (dragFromIdx < destIdx) destIdx -= 1;
+
+    const from = dragFromIdx;
+    dragFromIdx = -1;
+    clearDragHighlights();
+    reorderWatchlist(from, destIdx);
+  });
+
+  watchlistEl?.addEventListener('dragend', () => {
+    dragFromIdx = -1;
+    clearDragHighlights();
   });
 
   // Calendar filters
