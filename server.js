@@ -68,13 +68,19 @@ http.createServer(async (req, res) => {
 
     if (pathname === '/api/markets') {
       const extraSymbols = url.searchParams.get('symbols') || '';
-      const data = await markets({ extraSymbols, includeExtras: true, force });
+      const onlyExtra = url.searchParams.get('only') === '1';
+      const data = await markets({ extraSymbols, onlyExtra, includeExtras: !onlyExtra, force });
+      const cacheCfg = force
+        ? { noStore: true }
+        : onlyExtra
+          ? { maxAge: 10, swr: 15 }
+          : { maxAge: 30, swr: 60 };
       return send(
         res,
         200,
         JSON.stringify(data),
         'application/json; charset=utf-8',
-        cacheHeader(force ? { noStore: true } : { maxAge: 30, swr: 60 })
+        cacheHeader(cacheCfg)
       );
     }
 

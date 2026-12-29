@@ -43,6 +43,7 @@ const STORAGE_KEYS = {
   theme: 'econ_dash_theme',
   palette: 'econ_dash_palette',
   interval: 'econ_dash_interval',
+  watchInterval: 'econ_dash_watch_interval',
   watchlist: 'econ_dash_watchlist_v2',
   bookmarks: 'econ_dash_bookmarks_v1'
 };
@@ -56,6 +57,7 @@ const state = {
   extras: null,
   marketsLoaded: false,
   loadingSymbols: new Set(),
+  flashSymbols: new Map(),
   watchSearchResults: [],
   watchSearchIndex: -1,
   watchSearchTimer: null,
@@ -64,6 +66,8 @@ const state = {
   watchlist: loadJSON(STORAGE_KEYS.watchlist, DEFAULT_WATCHLIST),
   bookmarks: loadJSON(STORAGE_KEYS.bookmarks, []),
   refreshTimer: null,
+  watchRefreshTimer: null,
+  watchRefreshing: false,
   clockTimer: null
 };
 
@@ -176,6 +180,12 @@ function applyPreferences() {
   const select = document.querySelector('#interval');
   if (savedInterval !== null && select) {
     select.value = savedInterval;
+  }
+
+  const savedWatchInterval = localStorage.getItem(STORAGE_KEYS.watchInterval);
+  const watchSelect = document.querySelector('#watch-interval');
+  if (savedWatchInterval !== null && watchSelect) {
+    watchSelect.value = savedWatchInterval;
   }
 }
 
@@ -500,8 +510,9 @@ function renderWatchlist() {
           ? computeQuoteDisplay(item.symbol, quote)
           : { price: '—', changeLabel: isPending ? '시세 조회 중' : '시세 없음', cls: 'flat' };
         const labelName = item.name || quote?.shortName || item.symbol;
+        const flashCls = state.flashSymbols.get(item.symbol) || '';
         return `
-          <li draggable="true" data-watch-idx="${idx}" data-watch-symbol="${escapeHTML(item.symbol)}">
+          <li class="${flashCls}" draggable="true" data-watch-idx="${idx}" data-watch-symbol="${escapeHTML(item.symbol)}">
             <span class="watch-handle" title="드래그하여 순서 변경" aria-hidden="true">⋮⋮</span>
             <div style="min-width:0">
               <div class="watch-name" title="${escapeHTML(labelName)}">${escapeHTML(labelName)}</div>
@@ -566,7 +577,7 @@ async function addWatchlistSymbol(rawSymbol, optionalName = '') {
   if (symInput) symInput.value = '';
   setWatchFeedback(`${cleanName || symbol} (${symbol}) 추가됨 · 시세 불러오는 중…`, 'ok');
 
-  await getMarkets(false);
+  await getWatchlistQuotes(true);
   state.loadingSymbols.delete(symbol);
   renderWatchlist();
 
@@ -790,25 +801,93 @@ function renderEvents() {
 }
 
 /* API Fetching */
+function formatClockTime(date = new Date()) {
+  return new Intl.DateTimeFormat('ko-KR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  }).format(date);
+}
+
+function updateWatchStamp() {
+  const el = document.querySelector('#watch-stamp');
+  if (el) el.textContent = `${formatClockTime()} 갱신`;
+}
+
+function recordPriceFlashes(prevQuotes, nextQuotes) {
+  state.flashSymbols.clear();
+  for (const item of state.watchlist) {
+    const oldPrice = prevQuotes[item.symbol]?.regularMarketPrice;
+    const newPrice = nextQuotes[item.symbol]?.regularMarketPrice;
+    if (Number.isFinite(oldPrice) && Number.isFinite(newPrice) && oldPrice !== newPrice) {
+      state.flashSymbols.set(item.symbol, newPrice > oldPrice ? 'flash-up' : 'flash-down');
+    }
+  }
+  if (state.flashSymbols.size) {
+    setTimeout(() => {
+      state.flashSymbols.clear();
+    }, 950);
+  }
+}
+
 async function getMarkets(force = false) {
   try {
-    const customSymbols = state.watchlist.map((w) => w.symbol).join(',');
+    const watchMode = document.querySelector('#watch-interval')?.value || 'sync';
+    const includeWatchlist = force || !state.marketsLoaded || watchMode !== '0';
+    const customSymbols = includeWatchlist ? state.watchlist.map((w) => w.symbol).join(',') : '';
     const params = new URLSearchParams();
     if (customSymbols) params.set('symbols', customSymbols);
     if (force) params.set('force', '1');
     const r = await fetch(`/api/markets?${params.toString()}`);
     if (!r.ok) throw new Error(r.status);
     const payload = await r.json();
-    state.quotes = payload.quotes || payload;
+    const prevQuotes = state.quotes;
+    const nextQuotes = payload.quotes || payload;
+    if (includeWatchlist) recordPriceFlashes(prevQuotes, nextQuotes);
+    state.quotes = { ...prevQuotes, ...nextQuotes };
     state.extras = payload.extras || null;
     state.marketsLoaded = true;
     updateMacroCards(state.quotes);
     renderExtras(state.extras, state.quotes);
     renderWatchlist();
+    if (includeWatchlist) updateWatchStamp();
   } catch (error) {
     console.warn('market unavailable', error);
   } finally {
     document.querySelector('#metrics')?.classList.remove('loading');
+  }
+}
+
+async function getWatchlistQuotes(force = false) {
+  if (!state.watchlist.length || state.watchRefreshing) return;
+  const btn = document.querySelector('#watch-refresh-btn');
+  state.watchRefreshing = true;
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.add('spinning');
+  }
+  try {
+    const symbols = state.watchlist.map((w) => w.symbol).join(',');
+    const params = new URLSearchParams({ symbols, only: '1' });
+    if (force) params.set('force', '1');
+    const r = await fetch(`/api/markets?${params.toString()}`);
+    if (!r.ok) throw new Error(r.status);
+    const payload = await r.json();
+    const incoming = payload.quotes || {};
+    recordPriceFlashes(state.quotes, incoming);
+    state.quotes = { ...state.quotes, ...incoming };
+    state.marketsLoaded = true;
+    renderWatchlist();
+    updateWatchStamp();
+  } catch (error) {
+    console.warn('watchlist quotes unavailable', error);
+  } finally {
+    state.watchRefreshing = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove('spinning');
+    }
   }
 }
 
@@ -920,13 +999,49 @@ function scheduleRefresh() {
   const seconds = Number(document.querySelector('#interval').value);
   localStorage.setItem(STORAGE_KEYS.interval, String(seconds));
   if (seconds > 0) {
-    state.refreshTimer = setInterval(() => refreshAll(false), seconds * 1000);
+    state.refreshTimer = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      refreshAll(false);
+    }, seconds * 1000);
+  }
+}
+
+function scheduleWatchlistRefresh() {
+  clearInterval(state.watchRefreshTimer);
+  const select = document.querySelector('#watch-interval');
+  if (!select) return;
+  const mode = select.value;
+  localStorage.setItem(STORAGE_KEYS.watchInterval, mode);
+  if (mode === 'sync' || mode === '0') return;
+
+  const seconds = Number(mode);
+  if (seconds > 0) {
+    state.watchRefreshTimer = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      // Bypass 10s edge cache for ultra-short intervals so prices feel truly live
+      getWatchlistQuotes(seconds <= 15);
+    }, seconds * 1000);
   }
 }
 
 function bindEvents() {
   document.querySelector('#refresh')?.addEventListener('click', () => refreshAll(true));
   document.querySelector('#interval')?.addEventListener('change', scheduleRefresh);
+  document.querySelector('#watch-interval')?.addEventListener('change', () => {
+    scheduleWatchlistRefresh();
+    const val = document.querySelector('#watch-interval')?.value;
+    if (val && val !== '0' && val !== 'sync') {
+      getWatchlistQuotes(true);
+    }
+  });
+  document.querySelector('#watch-refresh-btn')?.addEventListener('click', () => getWatchlistQuotes(true));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    const watchMode = document.querySelector('#watch-interval')?.value;
+    if (watchMode && watchMode !== '0' && watchMode !== 'sync') {
+      getWatchlistQuotes(false);
+    }
+  });
   document.querySelector('#toggle-theme')?.addEventListener('click', toggleTheme);
   document.querySelector('#toggle-palette')?.addEventListener('click', togglePalette);
   document.querySelector('#refresh-briefing')?.addEventListener('click', () => getBriefing(true));
@@ -1180,6 +1295,7 @@ function init() {
 
   refreshAll(false);
   scheduleRefresh();
+  scheduleWatchlistRefresh();
 }
 
 init();

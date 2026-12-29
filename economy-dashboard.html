@@ -122,6 +122,24 @@
             <h2>내 워치리스트</h2>
             <span class="source">검색 추가 · 드래그로 순서 변경</span>
           </div>
+          <div class="watch-refresh-bar">
+            <div class="watch-refresh-left">
+              <label for="watch-interval">시세 갱신</label>
+              <select id="watch-interval" aria-label="워치리스트 자동 갱신 주기">
+                <option value="sync" selected>전체 주기 따름</option>
+                <option value="10">10초마다</option>
+                <option value="30">30초마다</option>
+                <option value="60">1분마다</option>
+                <option value="180">3분마다</option>
+                <option value="300">5분마다</option>
+                <option value="0">자동 끔</option>
+              </select>
+            </div>
+            <div class="watch-refresh-right">
+              <span class="watch-stamp" id="watch-stamp" aria-live="polite"></span>
+              <button class="watch-refresh-btn" id="watch-refresh-btn" type="button" title="워치리스트 시세만 지금 갱신" aria-label="워치리스트 시세 갱신">↻</button>
+            </div>
+          </div>
           <div class="watch-search-wrap" id="watch-search-wrap">
             <form class="watch-form" id="watch-form" autocomplete="off">
               <input class="watch-input" id="watch-symbol-input" type="search" placeholder="종목명 또는 티커 검색 (예: 카카오, 에코프로, NVDA)" aria-label="종목명 또는 티커 검색" aria-autocomplete="list" aria-controls="watch-results">
